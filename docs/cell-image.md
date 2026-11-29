@@ -139,10 +139,27 @@ gives every guest of that class a copy-on-write disk over one node-local base
 per image instead of a private copy (`docs/shared-base-disks.md` upstream, which
 closed `kubeswift-io/kubeswift#600`). Its restrictions suit cells almost exactly
 — the disk cannot move, so migration is refused in every mode, as are CSI and
-full-state snapshots, and nodes opt in with `kubeswift.io/basedisk-node=true` —
-because a cell is already pinned (`migration.enabled: false`) and is never
-snapshotted. GPUCellPool does not use it yet and it is unvalidated here; adopting
-it would remove the per-cell copy that dominates the numbers above.
+full-state snapshots — because a cell is already pinned
+(`migration.enabled: false`) and is never snapshotted. `rootDisk.size` keeps
+working, so cloud-init still grows the partition as above. The real loss is
+replication: the disk lives in a node-local thin pool, so losing the node loses
+its cells — which is the model a cell is already built on.
+
+The knob is on the **SwiftGuestClass**, which is yours, not something this
+operator creates: a cell class with `sharedBaseDisk: true` needs no change to
+GPUCellPool. Two things to know before you try it (tracked in
+[#68](https://github.com/kubeswift-io/gpucellpool/issues/68); untested here):
+
+- **The GPU node needs two labels**, `kubeswift.io/gpu-node=true` *and*
+  `kubeswift.io/basedisk-node=true`. Miss the second and KubeSwift says so
+  precisely — `StorageReady=False`, reason `BaseDiskNodeIneligible`, naming the
+  node and the label — and the pool surfaces that message on the cell, because a
+  cell reports its guest's first unmet condition.
+- **Drop `storage` from the guestTemplate.** A shared-base guest has no root
+  PVC at all, so `storageClassName` and `accessMode` are dead config on such a
+  class, including in the samples here.
+
+Adopting it would remove the per-cell copy that dominates the numbers above.
 
 `DISK_SIZE` does not limit the cell: a cell's disk comes from its
 `SwiftGuestClass` `rootDisk.size`, and cloud-init grows the partition to it at
