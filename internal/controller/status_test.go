@@ -332,3 +332,98 @@ func TestReadyOnceIsALatchAcrossARegression(t *testing.T) {
 		t.Errorf("a cell that never joined was not counted: %d", n)
 	}
 }
+
+// A cordoned infrastructure node under a cell must be REPORTED, because the
+// drain that cordoned it cannot finish by itself: the cell is pinned, KubeSwift
+// answers the launcher pod's eviction with 429 and no drain marker, and
+// `kubectl drain` then retries forever. Before this condition was computed the
+// pool said nothing at all — the constant existed and was never set, while two
+// documents claimed the signal was there.
+func TestCellDrainRequestedReportsACordonedHostAndNamesWhatToDo(t *testing.T) {
+	base := ConditionInput{
+		Generation:        1,
+		Desired:           2,
+		Ready:             2,
+		WorkloadReachable: true,
+		ProviderHealth:    capacity.Health{Ready: true},
+		CapacityKnown:     true,
+		Capacity:          capacity.Capacity{Devices: 2, Homogeneous: true, MemoryTotalMiB: 100},
+	}
+
+	t.Run("nothing cordoned is asserted, not omitted", func(t *testing.T) {
+		in := base
+		in.HostDrain = HostDrain{Known: true}
+
+		c := conditionOf(ComputeConditions(in), cellsv1alpha1.ConditionCellDrainRequested)
+		if c == nil {
+			t.Fatal("CellDrainRequested absent; an operator watching a drain needs the negative asserted")
+		}
+		if c.Status != metav1.ConditionFalse || c.Reason != cellsv1alpha1.ReasonHostNodesSchedulable {
+			t.Errorf("got %s/%s, want False/HostNodesSchedulable", c.Status, c.Reason)
+		}
+	})
+
+	t.Run("a cordoned host is True and says what to do", func(t *testing.T) {
+		in := base
+		in.HostDrain = HostDrain{
+			Known:    true,
+			Cordoned: map[string][]string{"host-b": {"cells-1"}},
+		}
+
+		c := conditionOf(ComputeConditions(in), cellsv1alpha1.ConditionCellDrainRequested)
+		if c == nil || c.Status != metav1.ConditionTrue {
+			t.Fatalf("got %+v, want True", c)
+		}
+		if c.Reason != cellsv1alpha1.ReasonHostNodeCordoned {
+			t.Errorf("reason = %q", c.Reason)
+		}
+		// The message has to carry both halves: which cell is stuck, and that the
+		// drain needs a human. A bare "node cordoned" sends the operator looking
+		// at the node, which is not where the fix is.
+		for _, want := range []string{"host-b", "cells-1", "delete the cell"} {
+			if !strings.Contains(c.Message, want) {
+				t.Errorf("message %q missing %q", c.Message, want)
+			}
+		}
+	})
+
+	t.Run("unreadable Nodes are not reported as nothing draining", func(t *testing.T) {
+		in := base
+		in.HostDrain = HostDrain{Known: false}
+
+		c := conditionOf(ComputeConditions(in), cellsv1alpha1.ConditionCellDrainRequested)
+		if c == nil || c.Status != metav1.ConditionFalse {
+			t.Fatalf("got %+v, want False", c)
+		}
+		// The distinction is the whole point: a chart upgrade that did not re-apply
+		// the ClusterRole must not look like a quiet cluster.
+		if c.Reason != cellsv1alpha1.ReasonHostDrainUnknown {
+			t.Errorf("reason = %q, want HostDrainUnknown", c.Reason)
+		}
+		if !strings.Contains(c.Message, "nodes: get") {
+			t.Errorf("message %q does not name the missing grant", c.Message)
+		}
+	})
+
+	t.Run("the message is stable across reconciles", func(t *testing.T) {
+		in := base
+		in.HostDrain = HostDrain{
+			Known: true,
+			Cordoned: map[string][]string{
+				"host-b": {"cells-3", "cells-1"},
+				"host-a": {"cells-2"},
+			},
+		}
+		first := conditionOf(ComputeConditions(in), cellsv1alpha1.ConditionCellDrainRequested).Message
+		for i := 0; i < 20; i++ {
+			// Map iteration order is randomised per range, so an unsorted render
+			// would rewrite the pool's status every two minutes forever.
+			if got := conditionOf(ComputeConditions(in), cellsv1alpha1.ConditionCellDrainRequested).Message; got != first {
+				t.Fatalf("message churned:\n%q\n%q", first, got)
+			}
+		}
+		if !strings.Contains(first, "host-a holds cells-2") {
+			t.Errorf("message %q lost its per-node detail", first)
+		}
+	})
+}

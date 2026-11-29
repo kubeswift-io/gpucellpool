@@ -38,13 +38,24 @@ Tracked as [#3](https://github.com/kubeswift-io/gpucellpool/issues/3).
 
 A cell is a VFIO guest, so KubeSwift can only move it with an *offline*
 migration — a VM restart (`docs/concepts.md` — "Cells are cattle"). Every
-cell is therefore pinned with `migration.enabled: false`. If the
-infrastructure node holding a cell is cordoned or drained, the pool surfaces
-`CellDrainRequested` and **does nothing further** — it does not cordon the
-inner Node, drain inner workloads, delete the cell, or recreate it elsewhere.
-**A human has to act**: drain the cell's workload Node, delete the cell, and
-let the pool recreate it (on a different infrastructure node, if the original
-one stays cordoned).
+cell is therefore pinned with `migration.enabled: false`.
+
+**That pin means the drain cannot finish on its own.** KubeSwift's eviction
+webhook answers an eviction of a pinned guest's launcher pod with `429
+TooManyRequests` and no drain marker, so `kubectl drain` on the node under a
+cell retries every few seconds, indefinitely, until the cell is removed.
+
+The pool reports this and nothing more. It sets `CellDrainRequested=True`,
+naming the cordoned node and the cells on it, and **does nothing further** — it
+does not cordon the inner Node, drain inner workloads, delete the cell, or
+recreate it elsewhere. **A human has to act**: drain the cell's workload Node,
+delete the cell, and let the pool recreate it (on a different infrastructure
+node, if the original one stays cordoned). `docs/runbook.md` has the sequence.
+
+Reporting it costs one grant in the infrastructure cluster — `nodes: get`, of
+the nodes the pool's own cells sit on — and buys no power to act: the operator
+still holds no `pods/eviction` anywhere. That split is deliberate, and whether
+to close it is the open question on #3.
 
 ## Bootstrap token minting is not implemented
 

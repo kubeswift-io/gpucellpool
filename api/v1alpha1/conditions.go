@@ -27,9 +27,17 @@ const (
 	// decision, which is where an operator looks to understand why the pool did
 	// or did not grow.
 	ConditionScalingActive = "ScalingActive"
-	// ConditionCellDrainRequested is True when an outer node holding a cell is
-	// being drained or cordoned. Cells are never offline-migrated, so this is a
-	// signal for the operator (and, later, for automated replacement).
+	// ConditionCellDrainRequested is True when an infrastructure node holding a
+	// cell is cordoned or draining.
+	//
+	// It exists because that drain CANNOT COMPLETE on its own. A cell is pinned
+	// with migration.enabled: false, and KubeSwift's eviction webhook answers an
+	// eviction of such a guest's launcher pod with 429 and no drain marker — so
+	// `kubectl drain` retries every few seconds, forever, until a human removes
+	// the cell. Nothing else in either cluster says why. This condition is that
+	// missing sentence, and it is deliberately only a REPORT: the operator holds
+	// no pods/eviction right in the workload cluster and does not take a GPU away
+	// from a running workload. Automating the sequence is issue #3.
 	ConditionCellDrainRequested = "CellDrainRequested"
 
 	// ConditionUpdated reports whether every cell was created from the CURRENT
@@ -95,6 +103,15 @@ const (
 	ReasonFaultNotInTheCell          = "FaultNotInTheCell"
 	ReasonWaitingForAllocations      = "WaitingForAllocations"
 	ReasonDrainTimedOut              = "DrainTimedOut"
+
+	// Host-drain reasons. HostDrainUnknown is NOT the same as nothing draining:
+	// it means the infrastructure Nodes could not be read (commonly a chart
+	// upgrade that did not re-apply the ClusterRole), and it is reported as a
+	// False with this reason rather than a silent False — the same shape
+	// PhysicalGPUsAvailable uses for an unreadable inventory.
+	ReasonHostNodeCordoned     = "HostNodeCordoned"
+	ReasonHostNodesSchedulable = "HostNodesSchedulable"
+	ReasonHostDrainUnknown     = "HostDrainUnknown"
 
 	// Scaling reasons (Phase 3, scale-up).
 	ReasonScaledUp            = "ScaledUp"

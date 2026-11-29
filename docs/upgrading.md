@@ -46,6 +46,19 @@ credential cannot read CRDs the line says `CRD schema not compared` — the chec
 read-only and optional (`apiextensions.k8s.io/customresourcedefinitions: get`), and
 its absence degrades the check rather than the operator.
 
+### What v0.1.3 → next drops if you skip it
+
+**No CRD change.** But there is **one new RBAC rule** — `nodes: get` in the
+infrastructure cluster — and it is the first upgrade where the chart's
+`ClusterRole` matters: `helm upgrade` applies it for you, while a deployment
+that pins its own hand-written role does not. Without the rule the pool reports
+`CellDrainRequested=False/HostDrainUnknown` and names the missing grant, rather
+than claiming nothing is draining.
+
+What you lose by skipping it: the pool stays silent when an infrastructure node
+under a cell is drained — and that drain cannot complete on its own, so the
+silence is the expensive part. See `docs/limitations.md`.
+
 ### What v0.1.2 → v0.1.3 drops if you skip it
 
 Nothing in the schema: **v0.1.3 changes no CRD.** `helm upgrade` is the whole

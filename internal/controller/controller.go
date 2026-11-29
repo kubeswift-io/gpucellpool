@@ -48,6 +48,10 @@ type GPUCellPoolReconciler struct {
 	NewProvisioner func(client.Client) provisioner.Provisioner
 	NewProvider    func(kubernetes.Interface, string, string) capacity.Provider
 	Inventory      func(context.Context, *cellsv1alpha1.GPUCellPool) (*inventory.Counts, error)
+
+	// HostDrain reads the cordon state of the infrastructure nodes holding this
+	// pool's cells. A seam for tests; SetupWithManager wires the real read.
+	HostDrain func(context.Context, []string) (map[string]bool, error)
 }
 
 // +kubebuilder:rbac:groups=cells.kubeswift.io,resources=gpucellpools,verbs=get;list;watch;create;update;patch;delete
@@ -60,6 +64,12 @@ type GPUCellPoolReconciler struct {
 // pool sets cell.gpu.backend: Native — the two describe the same physical
 // devices but only one of them records a native allocation.
 // +kubebuilder:rbac:groups=gpu.kubeswift.io,resources=swiftgpunodes,verbs=get;list;watch
+// The infrastructure-side drain signal (CellDrainRequested). GET ONLY, and only
+// of the nodes this pool's own cells sit on: a cached read would open an
+// informer over every Node in the cluster, and list/watch is not a right this
+// operator needs to report a cordon. It still evicts nothing — the workload
+// cluster grants no pods/eviction (see config/rbac/workload-cluster-observer.yaml).
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get
 // +kubebuilder:rbac:groups=gpu.kubeswift.io,resources=swiftgpuprofiles,verbs=get;list;watch
 // ClusterAPI provisioner. The bootstrap groups are wildcarded because the
 // bootstrap provider is the user's choice (kubeadm, k0smotron, ...) and its kind
@@ -313,7 +323,8 @@ func (r *GPUCellPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	r.writeStatus(ctx, &pool, cells, plan, scale, rollout, demand, demandKnown,
-		freeGPUs, health, cap0, capacityKnown, reachable, reachReason, reachMsg)
+		freeGPUs, health, cap0, capacityKnown, reachable, reachReason, reachMsg,
+		r.hostDrainStatus(ctx, cells))
 	if err := r.Status().Update(ctx, &pool); err != nil {
 		return ctrl.Result{}, fmt.Errorf("updating status: %w", err)
 	}
@@ -901,7 +912,7 @@ func (r *GPUCellPoolReconciler) writeStatus(
 	cells []cellsv1alpha1.CellStatus, plan MembershipPlan,
 	scale ScaleDecision, rollout RolloutDecision, demand capacity.Demand, demandKnown bool,
 	freeGPUs *int, health capacity.Health, cap0 capacity.Capacity, capacityKnown bool,
-	reachable bool, reachReason, reachMsg string,
+	reachable bool, reachReason, reachMsg string, hostDrain HostDrain,
 ) {
 	total, ready, creating, draining, failed := CountCells(cells)
 
@@ -975,8 +986,55 @@ func (r *GPUCellPoolReconciler) writeStatus(
 		Autoscaling:        autoscalingEnabled(pool),
 		Scale:              scale,
 		DemandKnown:        demandKnown,
+		HostDrain:          hostDrain,
 	}))
 	_ = ctx
+}
+
+// hostDrainStatus reads the cordon state of the infrastructure nodes under the
+// pool's cells.
+//
+// A read failure is reported as unknown rather than returned: this signal is
+// diagnostic, and failing the reconcile over it would stop the pool doing its
+// actual job over a condition nobody asked for. Unknown is distinguishable from
+// "nothing is draining" by design — see HostDrain.
+func (r *GPUCellPoolReconciler) hostDrainStatus(
+	ctx context.Context, cells []cellsv1alpha1.CellStatus,
+) HostDrain {
+	if r.HostDrain == nil {
+		return HostDrain{}
+	}
+
+	names := make([]string, 0, len(cells))
+	for _, c := range cells {
+		if c.HostNode != "" {
+			names = append(names, c.HostNode)
+		}
+	}
+	// No cell has a host yet. That is a known, empty answer, not an unreadable
+	// one: there is nothing to be cordoned.
+	if len(names) == 0 {
+		return HostDrain{Known: true}
+	}
+
+	cordoned, err := r.HostDrain(ctx, names)
+	if err != nil {
+		logf.FromContext(ctx).V(1).Info("could not read infrastructure node cordon state",
+			"error", err.Error())
+		return HostDrain{}
+	}
+
+	out := HostDrain{Known: true}
+	for _, c := range cells {
+		if c.HostNode == "" || !cordoned[c.HostNode] {
+			continue
+		}
+		if out.Cordoned == nil {
+			out.Cordoned = make(map[string][]string)
+		}
+		out.Cordoned[c.HostNode] = append(out.Cordoned[c.HostNode], c.Name)
+	}
+	return out
 }
 
 // workloadClient resolves the pool's workload-cluster client. It returns
@@ -1056,6 +1114,13 @@ func (r *GPUCellPoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	if r.Clock == nil {
 		r.Clock = time.Now
+	}
+	if r.HostDrain == nil {
+		// The uncached reader on purpose — see inventory.CordonedHosts.
+		reader := mgr.GetAPIReader()
+		r.HostDrain = func(ctx context.Context, nodes []string) (map[string]bool, error) {
+			return inventory.CordonedHosts(ctx, reader, nodes)
+		}
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&cellsv1alpha1.GPUCellPool{}).

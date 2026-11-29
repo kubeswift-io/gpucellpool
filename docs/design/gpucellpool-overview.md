@@ -211,14 +211,30 @@ handed to VFIO. `GPUCellPool` is not a workload API.
 VFIO guest, so KubeSwift's default `drainPolicy: Migrate` resolves to *offline*
 migration — a VM restart. Applied to a cell, that silently reboots a Kubernetes
 worker with running HAMi workloads on it. v1alpha1 therefore stamps
-`migration.enabled: false` on every cell guest (pinned) and surfaces a
-`CellDrainRequested` condition when the outer node is cordoned or KubeSwift sets
-`kubeswift.io/drain-requested`. The operator (human) then scales/replaces. **This
-remains true in the shipped v0.1.0**: no phase automates the correct order
-(cordon inner Node → drain inner workloads → delete cell → recreate elsewhere).
-It is a manual runbook step today — see `docs/limitations.md` and
-`docs/runbook.md`. If automated forever, delete this sentence; if it lands, cite
-the PR instead.
+`migration.enabled: false` on every cell guest (pinned).
+
+**Correction (2026-11-29).** Two claims above were wrong for every shipped
+version up to v0.1.3, and both mattered:
+
+1. *`KubeSwift sets kubeswift.io/drain-requested`* — not for a cell. KubeSwift's
+   eviction webhook stamps that marker only for a guest it can migrate; for a
+   pinned or VFIO guest it denies the eviction with `429` and stamps **nothing**.
+   So the marker is not a signal a pool can wait for, and the consequence is
+   sharper than a missing condition: `kubectl drain` under a cell **never
+   completes**, retrying every few seconds until a human deletes the cell.
+2. *the pool "surfaces a `CellDrainRequested` condition"* — it did not. The
+   condition constant was declared and never set, by anything, and the operator
+   held no rights to read a Node's cordon state in the first place.
+
+Both are fixed: the pool now reads the cordon state of the nodes its own cells
+sit on (`nodes: get`, uncached, no `list`/`watch`) and sets
+`CellDrainRequested=True` naming the node and the cells on it.
+
+What is still **not** automated is the sequence itself (cordon inner Node →
+drain inner workloads → delete cell → recreate elsewhere). The operator reports;
+a human acts — see `docs/limitations.md` and `docs/runbook.md`. Automating it is
+the one place the operator would need `pods/eviction` in the workload cluster,
+which is an RBAC decision before it is a code one: issue #3.
 
 **(b) The GPU is released by deleting the cell, not by draining it.** Outer
 capacity only returns to the pool when the `SwiftGuest` is gone (native backend:
