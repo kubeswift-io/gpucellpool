@@ -289,6 +289,40 @@ so grant `coordination.k8s.io/leases: [get]` in the workload cluster
 (reapply `config/rbac/workload-cluster-observer.yaml`) or the operator has to
 fall back to the Ready condition's heartbeat, which lags by up to 5 minutes.
 
+### `CellDrainRequested=True` — a node under a cell is being drained
+
+```bash
+kubectl -n <ns> get cellpool <name> \
+  -o jsonpath='{range .status.conditions[?(@.type=="CellDrainRequested")]}{.reason}: {.message}{"\n"}{end}'
+```
+
+An infrastructure node holding one of this pool's cells is cordoned. **That
+drain will not finish by itself.** A cell is pinned (`migration.enabled:
+false`), and KubeSwift answers the eviction of a pinned guest's launcher pod
+with `429` — so `kubectl drain` retries every few seconds, forever, and reports
+nothing useful while it does. The pool is telling you which cell is holding the
+node.
+
+The pool will not resolve it for you (issue
+[#3](https://github.com/kubeswift-io/gpucellpool/issues/3)): it holds no
+`pods/eviction` right in the workload cluster and never takes a GPU from a
+running workload. Do the sequence in **Replacing a cell after a cell-image
+change**, below — drain the cell's *workload* Node, then delete the cell — and
+the pool recreates it on another node, provided a free GPU exists there. If the
+cordoned node holds the only GPU, the replacement waits in `AllocatingGPU` with
+`PhysicalGPUsAvailable=False`, which is the honest answer rather than a stall.
+
+Two reasons on the same condition mean something else:
+
+- `HostNodesSchedulable` — nothing is draining. The negative is asserted on
+  purpose, so you can tell it from a pool that is not looking.
+- `HostDrainUnknown` — the cordon state could **not be read**. The operator is
+  missing `nodes: get` in the infrastructure cluster, which almost always means
+  a chart upgrade that did not re-apply the `ClusterRole`:
+  `helm upgrade` again, or `kubectl apply` the rendered role.
+
+---
+
 ### Replacing a cell after a cell-image change
 
 Automatic rolling update exists — set `spec.updatePolicy.type: RollingUpdate`

@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"sort"
+	"strings"
+
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,6 +80,40 @@ func memoryCapacity(totalMiB, allocatedMiB int64) *cellsv1alpha1.MemoryCapacity 
 }
 
 // ConditionInput is what the pool's conditions are computed from.
+// HostDrain is the infrastructure-side drain signal for a pool: which cells sit
+// on a cordoned node, and whether the Nodes could be read at all.
+//
+// Known is carried separately because "nothing is draining" and "I could not
+// look" are different facts and only one of them is safe to act on. A chart
+// upgrade that does not re-apply the ClusterRole produces the second, and
+// reporting it as the first is how a stuck drain goes unnoticed.
+type HostDrain struct {
+	// Cordoned maps an infrastructure node name to the cells it holds.
+	Cordoned map[string][]string
+	// Known is false when the infrastructure Nodes could not be read.
+	Known bool
+}
+
+// message renders the cordoned hosts deterministically, so a pool that is
+// simply waiting does not rewrite its own status every two minutes.
+func (h HostDrain) message() string {
+	nodes := make([]string, 0, len(h.Cordoned))
+	for n := range h.Cordoned {
+		nodes = append(nodes, n)
+	}
+	sort.Strings(nodes)
+
+	parts := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		cells := append([]string(nil), h.Cordoned[n]...)
+		sort.Strings(cells)
+		parts = append(parts, n+" holds "+strings.Join(cells, ", "))
+	}
+	return "cordoned infrastructure node(s): " + strings.Join(parts, "; ") +
+		". A cell is pinned and never migrated, so this drain cannot finish on its own: " +
+		"drain the cell's workload Node, delete the cell, and the pool recreates it elsewhere."
+}
+
 type ConditionInput struct {
 	Generation int64
 
@@ -109,6 +146,9 @@ type ConditionInput struct {
 	Autoscaling bool
 	Scale       ScaleDecision
 	DemandKnown bool
+
+	// HostDrain drives CellDrainRequested.
+	HostDrain HostDrain
 }
 
 // ComputeConditions returns the pool's conditions. They split the layers on
@@ -211,6 +251,22 @@ func ComputeConditions(in ConditionInput) []metav1.Condition {
 	// cluttered with a condition about it.
 	if in.Autoscaling {
 		set(cellsv1alpha1.ConditionScalingActive, in.DemandKnown, in.Scale.Reason, in.Scale.Message)
+	}
+
+	// Infrastructure drain. Present always: an operator watching a node drain
+	// needs "nothing is draining" asserted, not merely absent. Unknown takes the
+	// non-alarming polarity with an explicit reason, the same shape
+	// PhysicalGPUsAvailable uses for an inventory it could not read.
+	switch {
+	case !in.HostDrain.Known:
+		set(cellsv1alpha1.ConditionCellDrainRequested, false, cellsv1alpha1.ReasonHostDrainUnknown,
+			"the cordon state of the cells' infrastructure nodes could not be read; "+
+				"the operator needs `nodes: get` in the infrastructure cluster (re-apply the chart's ClusterRole)")
+	case len(in.HostDrain.Cordoned) > 0:
+		set(cellsv1alpha1.ConditionCellDrainRequested, true, cellsv1alpha1.ReasonHostNodeCordoned,
+			in.HostDrain.message())
+	default:
+		set(cellsv1alpha1.ConditionCellDrainRequested, false, cellsv1alpha1.ReasonHostNodesSchedulable, "")
 	}
 
 	// Template drift. Present always, because "every cell matches what you asked

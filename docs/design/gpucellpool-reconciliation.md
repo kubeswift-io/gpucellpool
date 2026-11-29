@@ -273,9 +273,12 @@ rules:
     verbs: [get, list, watch, create, update, patch, delete]
 ```
 
-Note what is still **absent**: no `pods`, no `nodes`, no `swiftgpuprofiles`
-write, no `resourceclaims` write. The operator never allocates a GPU —
-KubeSwift and the scheduler do.
+Note what is still **absent**: no `pods`, no `swiftgpuprofiles` write, no
+`resourceclaims` write. The operator never allocates a GPU — KubeSwift and the
+scheduler do. `nodes` is `get` only (no `list`/`watch`), read through an
+uncached reader so that reporting a cordon does not buy an informer over every
+Node in the cluster — see `CellDrainRequested` in §6(a) of
+`gpucellpool-overview.md`.
 
 ### Inner (workload) cluster — the credential in `kubeconfigSecretRef`
 

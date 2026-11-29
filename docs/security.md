@@ -60,12 +60,20 @@ GPUCellPool touches two clusters with two different credentials, and neither
 needs broad access:
 
 **Outer (infrastructure) cluster** — the operator's own ServiceAccount
-(`config/rbac/role.yaml`). Notably **absent**: `pods`, `nodes`, and any write
-verb on `resourceclaims`/`swiftgpuprofiles`. The operator never allocates a
-GPU itself — KubeSwift and the Kubernetes scheduler do that. It creates and
-watches `SwiftGuest`/`SwiftSeedProfile` (and, when `provisioner: ClusterAPI`,
+(`config/rbac/role.yaml`). Notably **absent**: `pods`, and any write verb on
+`resourceclaims`/`swiftgpuprofiles`. The operator never allocates a GPU itself
+— KubeSwift and the Kubernetes scheduler do that. It creates and watches
+`SwiftGuest`/`SwiftSeedProfile` (and, when `provisioner: ClusterAPI`,
 `Machine`/`KubeSwiftMachine`), and reads GPU inventory (`resourceslices`,
 `resourceclaims`, `resourceclaimtemplates`, `deviceclasses`) read-only.
+
+`nodes` is granted as **`get` only**, with no `list` or `watch`: the operator
+reads the cordon state of the nodes its own cells sit on, to report
+`CellDrainRequested` (`docs/limitations.md`). `get`-only is the point — a
+cached read would have opened an informer over every Node in the cluster and
+needed `list`+`watch` to do it, which is a far broader grant than a drain
+signal is worth. It is a read; the operator still cordons nothing and evicts
+nothing in the infrastructure cluster.
 
 **Inner (workload) cluster** — the credential in
 `spec.workloadCluster.kubeconfigSecretRef`, scoped by

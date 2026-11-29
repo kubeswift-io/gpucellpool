@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	cellsv1alpha1 "github.com/kubeswift-io/gpucellpool/api/v1alpha1"
+	"github.com/kubeswift-io/gpucellpool/internal/inventory"
 	"github.com/kubeswift-io/gpucellpool/internal/provisioner"
 	"github.com/kubeswift-io/gpucellpool/internal/workload"
 )
@@ -123,6 +124,9 @@ type testFixture struct {
 	reconciler *GPUCellPoolReconciler
 	recorder   *events.FakeRecorder
 	now        time.Time
+	// hostNodes are INFRASTRUCTURE Nodes this test created (cluster-scoped, so
+	// they are tracked and removed rather than left for the next test).
+	hostNodes []string
 }
 
 // events drains what the reconciler has recorded so far.
@@ -195,6 +199,12 @@ func newFixture(t *testing.T, mutate func(*cellsv1alpha1.GPUCellPool)) *testFixt
 		Clients:  workload.NewClientCache(),
 		Clock:    func() time.Time { return f.now },
 		Recorder: f.recorder,
+		// The real read against the real outer apiserver, not a stub: the point of
+		// this seam is to avoid a cluster-wide Node informer, and a stub would not
+		// prove the uncached Get path works.
+		HostDrain: func(ctx context.Context, nodes []string) (map[string]bool, error) {
+			return inventory.CordonedHosts(ctx, outerClient, nodes)
+		},
 	}
 	t.Cleanup(func() { f.cleanup() })
 	return f
@@ -218,6 +228,9 @@ func (f *testFixture) cleanup() {
 		pool.Finalizers = nil
 		_ = outerClient.Update(ctx, &pool)
 		_ = outerClient.Delete(ctx, &pool)
+	}
+	for _, name := range f.hostNodes {
+		_ = outerClient.Delete(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}})
 	}
 	nodes, err := innerClientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{
 		LabelSelector: cellsv1alpha1.LabelPool + "=cells",
@@ -476,5 +489,60 @@ func (f *testFixture) deleteGuest(name string) {
 	}
 	if err := outerClient.Delete(ctx, g); err != nil {
 		f.t.Fatalf("delete guest %s: %v", name, err)
+	}
+}
+
+// hostNode creates an INFRASTRUCTURE node in the outer cluster, optionally
+// cordoned the way `kubectl cordon` leaves one, and remembers it for cleanup.
+func (f *testFixture) hostNode(name string, cordoned bool) {
+	f.t.Helper()
+	ctx := context.Background()
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec:       corev1.NodeSpec{Unschedulable: cordoned},
+	}
+	if err := outerClient.Create(ctx, node); err != nil {
+		f.t.Fatalf("creating infrastructure node %s: %v", name, err)
+	}
+	f.hostNodes = append(f.hostNodes, name)
+}
+
+// cordonHost cordons an existing infrastructure node, as a drain would.
+func (f *testFixture) cordonHost(name string) {
+	f.t.Helper()
+	ctx := context.Background()
+	var node corev1.Node
+	if err := outerClient.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
+		f.t.Fatalf("getting infrastructure node %s: %v", name, err)
+	}
+	node.Spec.Unschedulable = true
+	if err := outerClient.Update(ctx, &node); err != nil {
+		f.t.Fatalf("cordoning infrastructure node %s: %v", name, err)
+	}
+}
+
+// condition returns one pool condition, or nil.
+func (f *testFixture) condition(pool *cellsv1alpha1.GPUCellPool, typ string) *metav1.Condition {
+	f.t.Helper()
+	for i := range pool.Status.Conditions {
+		if pool.Status.Conditions[i].Type == typ {
+			return &pool.Status.Conditions[i]
+		}
+	}
+	return nil
+}
+
+// uncordonHost undoes cordonHost, so a test can prove the condition tracks the
+// node rather than latching.
+func (f *testFixture) uncordonHost(name string) {
+	f.t.Helper()
+	ctx := context.Background()
+	var node corev1.Node
+	if err := outerClient.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
+		f.t.Fatalf("getting infrastructure node %s: %v", name, err)
+	}
+	node.Spec.Unschedulable = false
+	if err := outerClient.Update(ctx, &node); err != nil {
+		f.t.Fatalf("uncordoning infrastructure node %s: %v", name, err)
 	}
 }

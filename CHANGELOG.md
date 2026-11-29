@@ -3,6 +3,51 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Upgrade
+
+**One new RBAC rule: `nodes: get` in the infrastructure cluster.** `helm
+upgrade` applies it; a deployment that pins its own hand-written `ClusterRole`
+must add it. Without it the pool reports
+`CellDrainRequested=False/HostDrainUnknown` and names the missing grant rather
+than reporting that nothing is draining. No CRD change, no values change.
+
+### Fixed
+
+- **A node drain under a cell was invisible, and the docs said otherwise.**
+  `CellDrainRequested` was a declared condition that nothing ever set, while
+  `docs/limitations.md` and the design overview both stated the pool surfaced
+  it. The pool now reads the cordon state of the infrastructure nodes its own
+  cells sit on and sets the condition, naming the node and the cells on it.
+
+  This matters more than a missing status field: a cell is pinned
+  (`migration.enabled: false`) and KubeSwift answers the eviction of such a
+  guest's launcher pod with `429` and no drain marker — so `kubectl drain` on
+  that node **retries every few seconds indefinitely** until a human deletes the
+  cell, and nothing in either cluster said why.
+
+  Three reasons, because "nothing is draining" and "I could not look" are
+  different facts: `HostNodeCordoned`, `HostNodesSchedulable`, and
+  `HostDrainUnknown` (the grant above is missing).
+
+  The read is `get`-only on the named nodes through an uncached reader — a
+  cached read would have opened an informer over every Node in the cluster and
+  needed `list`+`watch`. The operator still evicts nothing and cordons nothing:
+  automating the drain sequence is
+  [#3](https://github.com/kubeswift-io/gpucellpool/issues/3), which is an RBAC
+  decision before it is a code one.
+
+### Docs
+
+- Corrected two claims that were wrong in every release up to v0.1.3: that
+  KubeSwift stamps `kubeswift.io/drain-requested` on a cell (it does not — only
+  on a guest it can migrate), and that the pool surfaced `CellDrainRequested`.
+  `docs/security.md` and the reconciliation design doc also said the operator
+  held no `nodes` grant at all, which is no longer true.
+- New runbook entry for `CellDrainRequested`, including what each of the three
+  reasons means.
+
 ## [v0.1.3] — 2026-11-29
 
 A maintenance release. One behaviour fix, a correction to what v0.1.2 claimed
