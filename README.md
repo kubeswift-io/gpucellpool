@@ -30,7 +30,7 @@ is privileged in the infrastructure cluster — see `docs/security.md`.
 
 ## Status
 
-**v0.1.2 — alpha.** Every capability has been run on real hardware: one physical GPU
+**v0.1.3 — alpha.** Every capability has been run on real hardware: one physical GPU
 passed into a VM, the VM joined as a worker node, HAMi shared that GPU between
 workloads, and the pool scaled up and down on demand. Both cell provisioners work —
 `SwiftGuest` directly, or a Cluster API `Machine` for a CAPI-managed workload cluster
@@ -69,7 +69,7 @@ spec:
 
 ```bash
 helm install gpucellpool oci://ghcr.io/kubeswift-io/charts/gpucellpool \
-  --version 0.1.2 \
+  --version 0.1.3 \
   --namespace gpucellpool-system --create-namespace
 ```
 
@@ -78,7 +78,7 @@ drops** any field the older schema does not know — so apply the CRD yourself a
 every upgrade:
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/kubeswift-io/gpucellpool/v0.1.2/config/crd/bases/cells.kubeswift.io_gpucellpools.yaml
+kubectl apply -f https://raw.githubusercontent.com/kubeswift-io/gpucellpool/v0.1.3/config/crd/bases/cells.kubeswift.io_gpucellpools.yaml
 ```
 
 The operator checks this at startup and logs exactly which fields are being dropped
@@ -94,7 +94,7 @@ privileged in the infrastructure cluster.
 
 | | |
 |---|---|
-| infrastructure cluster | KubeSwift ≥ v0.13.4, a GPU node (`kubeswift.io/gpu-node=true`), a `DeviceClass` + `ResourceClaimTemplate` for VFIO GPUs, Multus + a NAD carrying a routable address, a `SwiftGuestClass` for the cell VM |
+| infrastructure cluster | KubeSwift ≥ v0.13.4 (verified against v0.29.0), a GPU node (`kubeswift.io/gpu-node=true`), a `DeviceClass` + `ResourceClaimTemplate` for VFIO GPUs, Multus + a NAD carrying a routable address, a `SwiftGuestClass` for the cell VM |
 | workload cluster | HAMi installed, reachable from the operator, and reachable **both ways** for kubelet (cells need a routable interface, not just egress) |
 | cell image | a `SwiftImage` with the NVIDIA driver, containerd + CDI, and your distribution's node binaries. A public reference image is published — see `docs/cell-image.md` |
 

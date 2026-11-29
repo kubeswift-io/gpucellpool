@@ -194,16 +194,23 @@ exists). Two consequences:
   loop** — see `config/samples/cell-join-secret.yaml` for the pattern. There is
   no `{{ nodeIP }}` substitution token, because the controller does not know
   the value at render time either.
-- **KubeSwift v0.13.4 reports a secondary NAD interface's MAC in
-  `status.network.interfaces[]`, but not its IP** — measured; the guest
-  genuinely has the address, KubeSwift just does not surface it. GPUCellPool
-  therefore treats `nodeIPFrom` as an *observation* field: it reports the
-  routable address once KubeSwift exposes one and falls back to the primary
-  interface for the cell's own readiness gate, verifying which address the
-  Node actually registered against the *workload cluster*, where the ground
-  truth lives. Gating cell readiness on KubeSwift reporting the routable
-  address would park every NAD-attached cell in `Booting` forever — this was a
-  real bug, fixed before v0.1.0 (see `CHANGELOG.md`).
+- **Whether KubeSwift reports the secondary interface's IP depends on its
+  version.** Up to v0.20.x it listed the NIC's MAC in
+  `status.network.interfaces[]` and no address, even though the guest had one;
+  since **v0.21.0** (`kubeswift-io/kubeswift#884`) it reads the secondary
+  dnsmasq's leases and reports the address too. Measured on v0.29.0: a guest
+  with a nat primary and a `cell-net` NIC reports both, the second carrying its
+  routable `10.77.0.x`.
+
+  GPUCellPool treats `nodeIPFrom` as an *observation* field either way: it
+  reports the routable address when KubeSwift exposes one, falls back to the
+  primary interface for the cell's own readiness gate, and verifies which
+  address the Node actually registered against the *workload cluster*, where
+  the ground truth lives. That is not a workaround for the old behaviour — it is
+  the correct split. Gating cell readiness on KubeSwift reporting the routable
+  address parks every NAD-attached cell in `Booting` on any older KubeSwift —
+  a real bug, fixed before v0.1.0 (see `CHANGELOG.md`) — and the address the
+  kubelet registered is a fact about the inner cluster, not about the VM.
 
 ## `kubectl port-forward` cannot reach a nat-exposed VM
 
