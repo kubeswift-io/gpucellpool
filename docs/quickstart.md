@@ -20,7 +20,7 @@ by GPUCellPool.
 
 | | |
 |---|---|
-| KubeSwift | `>= v0.13.4`, installed and healthy |
+| KubeSwift | `>= v0.13.4`, installed and healthy (verified against v0.29.0) |
 | a GPU node | labelled `kubeswift.io/gpu-node=true`, with a physical GPU KubeSwift can pass through |
 | a `DeviceClass` + `ResourceClaimTemplate` for the VFIO GPU | do not re-derive these — apply KubeSwift's own samples at `config/samples/dra-gpu/` in the KubeSwift repo (`resourceclaimtemplate-single-gpu.yaml` creates the `single-vfio-gpu` template this quickstart references) |
 | Multus + a `NetworkAttachmentDefinition` carrying a **routable** address | not optional — see `docs/networking.md`. A minimal sample is at `config/samples/network-attachment-definition.yaml` |
@@ -43,7 +43,7 @@ In the **infrastructure** cluster:
 
 ```bash
 helm install gpucellpool oci://ghcr.io/kubeswift-io/charts/gpucellpool \
-  --version 0.1.2 \
+  --version 0.1.3 \
   --namespace gpucellpool-system --create-namespace
 ```
 

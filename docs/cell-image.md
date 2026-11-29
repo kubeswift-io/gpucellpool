@@ -128,13 +128,21 @@ same day:
   fewer windows — which is why `DISK_SIZE` defaults to 12G — and a KubeSwift
   that writes those zeros as holes
   ([kubeswift-io/kubeswift#608](https://github.com/kubeswift-io/kubeswift/pull/608))
-  allocates only the data itself. **That last row needs a KubeSwift release
-  carrying #608**; until then the middle row is what you get — re-measured on a
-  released KubeSwift, the same image's per-cell clone took 2 m 5 s.
+  allocates only the data itself. **#608 shipped in KubeSwift v0.14.0**, so the
+  sparse row is what any supported KubeSwift gives you. The 2 m 5 s clone
+  recorded here previously was measured on v0.13.15, before that release, and
+  the table above has not been re-measured on a current KubeSwift.
 
-The copy itself does not go away: each cell still gets the whole image. Sharing
-one read-only base between cells instead is tracked upstream in
-[kubeswift-io/kubeswift#600](https://github.com/kubeswift-io/kubeswift/issues/600).
+Each cell still gets its own copy — but it no longer has to. KubeSwift v0.14.0
+added **shared-base root disks**: `SwiftGuestClass.spec.sharedBaseDisk: true`
+gives every guest of that class a copy-on-write disk over one node-local base
+per image instead of a private copy (`docs/shared-base-disks.md` upstream, which
+closed `kubeswift-io/kubeswift#600`). Its restrictions suit cells almost exactly
+— the disk cannot move, so migration is refused in every mode, as are CSI and
+full-state snapshots, and nodes opt in with `kubeswift.io/basedisk-node=true` —
+because a cell is already pinned (`migration.enabled: false`) and is never
+snapshotted. GPUCellPool does not use it yet and it is unvalidated here; adopting
+it would remove the per-cell copy that dominates the numbers above.
 
 `DISK_SIZE` does not limit the cell: a cell's disk comes from its
 `SwiftGuestClass` `rootDisk.size`, and cloud-init grows the partition to it at

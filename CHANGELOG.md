@@ -3,6 +3,64 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.1.3] — 2026-11-29
+
+A maintenance release. One behaviour fix, a correction to what v0.1.2 claimed
+about an upstream dependency, and dependency bumps.
+
+### Upgrade
+
+**No CRD change** — nothing to apply, unlike v0.1.1 and v0.1.2. `helm upgrade`
+is the whole upgrade. No new API group, no new RBAC rule, no values change.
+
+### Fixed
+
+- **A pool counted free GPUs it could not use.** The free-GPU pre-flight counted
+  every unallocated device in the ledger, ignoring the model its
+  `SwiftGPUProfile` asks for, so on a cluster with more than one GPU model it
+  could pass on a device the cell could never be given — then burn a root-disk
+  clone, a boot and a full `bootstrap.readyTimeout` per attempt discovering
+  that. It now counts only devices the pool's profile can actually use, matching
+  the allocator's own substring rule, and an empty `model` still counts
+  everything. (#52, closes #49)
+
+### Changed
+
+- Dependencies: `k8s.io/*` 0.37.1, `sigs.k8s.io/controller-runtime` 0.25.2
+  (two upstream bug fixes: a priority-queue data race and a subresource-create
+  RV parse error), `prometheus/client_golang` 1.25.0, and the usual indirect
+  bumps. `govulncheck` reports nothing reachable. Pinned action digests for
+  cosign-installer 4.1.3, docker/login-action 4.8.0 and the OSV-Scanner
+  workflows; the deliberate `cosign-release: v2.6.5` binary pin is unchanged.
+
+### Docs
+
+- **Corrections to three claims about KubeSwift that were true when written and
+  are not now.** All three were upstream gaps that have since been filled, and
+  every one of them had been measured rather than assumed, which is why they
+  were stated so firmly:
+  - v0.1.2 said the sparse OCI import
+    ([kubeswift-io/kubeswift#608](https://github.com/kubeswift-io/kubeswift/pull/608))
+    was "not yet in a KubeSwift release". It shipped in KubeSwift **v0.14.0**, so
+    the 76 s clone row in `docs/cell-image.md` is what a supported KubeSwift
+    gives; the 2 m 5 s figure recorded beside it was measured on v0.13.15 and the
+    table has not been re-measured since.
+  - A secondary NAD interface's **IP is reported** since KubeSwift v0.21.0
+    (`kubeswift-io/kubeswift#884`); up to v0.20.x only its MAC was. Verified on
+    v0.29.0. GPUCellPool already consumed that field when present and still
+    falls back to the primary address, so nothing changes in behaviour — but
+    `docs/networking.md`, `docs/runbook.md` and the join-secret sample asserted
+    the address was never reported. The sample's subnet-derivation loop stays
+    correct for a different reason, now stated: cloud-init cannot read a
+    SwiftGuest's status at all.
+  - Sharing one read-only base between cells is no longer "tracked upstream":
+    KubeSwift v0.14.0 added `SwiftGuestClass.spec.sharedBaseDisk`, whose
+    restrictions (no migration, no CSI or full-state snapshots) a cell already
+    satisfies. Not adopted or validated here yet; `docs/cell-image.md` records
+    what it would remove.
+- Prerequisites now say which KubeSwift the operator has been verified against
+  (v0.29.0), not only the minimum it needs.
+
 ## [v0.1.2] — 2026-09-18
 
 ### Added

@@ -46,6 +46,13 @@ credential cannot read CRDs the line says `CRD schema not compared` — the chec
 read-only and optional (`apiextensions.k8s.io/customresourcedefinitions: get`), and
 its absence degrades the check rather than the operator.
 
+### What v0.1.2 → v0.1.3 drops if you skip it
+
+Nothing in the schema: **v0.1.3 changes no CRD.** `helm upgrade` is the whole
+upgrade, and the CRD step above is a no-op for this one. What you do get is the
+free-GPU pre-flight counting only devices your pool's `SwiftGPUProfile` can use
+(#52) — on a single-model cluster that is no change at all.
+
 ### What v0.1.1 → v0.1.2 drops if you skip it
 
 One field, and skipping it costs you the diagnosis exactly when you need it:

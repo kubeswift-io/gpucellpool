@@ -76,9 +76,12 @@ The VM runs but has no address yet. If it persists, the usual cause is
 kubectl get swiftguest <cell> -n <ns> -o jsonpath='{.status.network}'
 ```
 
-Note that KubeSwift v0.13.4 reports a secondary NAD interface's **MAC but not its
-IP**. That is expected and does not block the cell — the operator falls back to the
-primary address for readiness, because the guest derives its own node IP.
+Whether the secondary NAD interface shows an **IP** depends on KubeSwift: up to
+v0.20.x it reported that NIC's MAC only, and since v0.21.0 it reports the leased
+address as well. Either is expected and neither blocks the cell — the operator
+falls back to the primary address for readiness, because the guest derives its own
+node IP and the address the kubelet registered is checked against the workload
+cluster.
 
 ### A cell sits in `Joining`
 
