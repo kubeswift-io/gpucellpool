@@ -147,8 +147,27 @@ its cells — which is the model a cell is already built on.
 
 The knob is on the **SwiftGuestClass**, which is yours, not something this
 operator creates: a cell class with `sharedBaseDisk: true` needs no change to
-GPUCellPool. Two things to know before you try it (tracked in
-[#68](https://github.com/kubeswift-io/gpucellpool/issues/68); untested here):
+GPUCellPool.
+
+**Measured on KubeSwift v0.30.0** ([#68](https://github.com/kubeswift-io/gpucellpool/issues/68)),
+with the same image throughout (a 3.5 GiB prepared Ubuntu Noble artifact), a
+2 vCPU / 2 GiB class, Longhorn for the clone baseline and a 40 GiB thin pool.
+Time from guest creation to each condition:
+
+| path | disk ready | VM running | guest has an IP |
+|---|---|---|---|
+| per-guest clone (what a cell does today) | 91 s | 92 s | 118 s |
+| shared base, first guest on a node — builds the base | 52 s | — | — |
+| shared base, second and later guests | **17–19 s** | 23–25 s | **37–39 s** |
+
+The warm row is the point: disk readiness 91 s → 17 s, and creation-to-IP
+118 s → 38 s. Even the first guest on a node beats a clone, because building a
+thin device from the prepared artifact is cheaper than provisioning a new CSI
+volume and copying into it. A GPU guest on such a class boots with its
+passed-through GPU present in the guest's PCI config space, so the disk backing
+does not interact with VFIO.
+
+Three things to know before you try it:
 
 - **The GPU node needs two labels**, `kubeswift.io/gpu-node=true` *and*
   `kubeswift.io/basedisk-node=true`. Miss the second and KubeSwift says so
@@ -156,10 +175,22 @@ GPUCellPool. Two things to know before you try it (tracked in
   node and the label — and the pool surfaces that message on the cell, because a
   cell reports its guest's first unmet condition.
 - **Drop `storage` from the guestTemplate.** A shared-base guest has no root
-  PVC at all, so `storageClassName` and `accessMode` are dead config on such a
-  class, including in the samples here.
+  PVC at all — with two such guests running, the only PVC in the namespace is
+  the image's own import volume — so `storageClassName` and `accessMode` are
+  dead config on such a class, including in the samples here.
+- **Size the pool against the labelled nodes, not the cluster.** A shared-base
+  guest is pinned to the node holding its base, because its disk cannot move.
+  When that node has no CPU left, the guest does not go Pending and wait for
+  room elsewhere: it reports `PodScheduled=False` with `OutOfcpu` and the guest
+  goes `Failed`. So a pool's replica count has to fit on the base-disk nodes
+  specifically — the blast radius of the shared base is node *fullness* as well
+  as node failure.
 
-Adopting it would remove the per-cell copy that dominates the numbers above.
+A replacement cell cannot inherit its predecessor's disk, which matters because
+cell names are reused: KubeSwift names each device `ks-g-<guest-uid>`, so a
+guest recreated under the same name is a different guest with a different
+device, and the old one is torn down on delete. Verified by deleting and
+recreating a guest under the same name.
 
 `DISK_SIZE` does not limit the cell: a cell's disk comes from its
 `SwiftGuestClass` `rootDisk.size`, and cloud-init grows the partition to it at
