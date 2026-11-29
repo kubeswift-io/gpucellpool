@@ -47,6 +47,17 @@ than reporting that nothing is draining. No CRD change, no values change.
   held no `nodes` grant at all, which is no longer true.
 - New runbook entry for `CellDrainRequested`, including what each of the three
   reasons means.
+- **Shared-base root disks measured** on KubeSwift v0.30.0
+  ([#68](https://github.com/kubeswift-io/gpucellpool/issues/68)):
+  `SwiftGuestClass.spec.sharedBaseDisk: true` takes disk readiness from 91 s to
+  17 s and creation-to-IP from 118 s to 38 s for the second and later guests of
+  an image on a node, and a GPU guest on such a class boots with its
+  passed-through GPU intact. `docs/cell-image.md` carries the numbers and drops
+  the "untested here" caveat. Two things it now states that were previously
+  inferred from reading upstream code: a shared-base guest owns no root PVC, so
+  `storage` in a cell `guestTemplate` is dead config; and such a guest is pinned
+  to the node holding its base, so when that node is out of CPU the guest goes
+  `Failed`/`OutOfcpu` rather than waiting for room elsewhere.
 
 ## [v0.1.3] — 2026-11-29
 
